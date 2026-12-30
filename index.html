@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talk to Val – Valor Plumbing AI Assistant (Demo)</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#0d1b2a;color:#f1f5f9;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .card{width:100%;max-width:420px;text-align:center}
+  h1{font-size:26px;margin:0 0 6px}
+  .sub{color:#94a3b8;font-size:15px;margin:0 0 32px;line-height:1.4}
+  .orb{width:170px;height:170px;border-radius:50%;margin:0 auto 32px;background:radial-gradient(circle at 35% 30%,#7dd3fc,#2563eb 60%,#1e3a8a);box-shadow:0 0 40px rgba(59,130,246,.45);transition:transform .3s}
+  .orb.live{animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+  button{width:100%;padding:18px;font-size:19px;font-weight:600;border:0;border-radius:14px;cursor:pointer}
+  #talk{background:#2563eb;color:#fff}
+  #talk.end{background:#dc2626}
+  #talk:disabled{opacity:.6;cursor:default}
+  #status{margin-top:16px;min-height:22px;color:#cbd5e1;font-size:15px}
+  #tx{display:block;min-height:90px;margin-top:18px;text-align:left;background:#13263b;border:1px solid #1f3a56;border-radius:12px;padding:12px 14px;max-height:280px;overflow-y:auto;font-size:15px;line-height:1.45}
+  #tx.show{display:block}
+  #tx .ln{margin:0 0 8px}
+  #tx .who{font-weight:700;margin-right:6px}
+  #tx .val .who{color:#7dd3fc}
+  #tx .you .who{color:#fbbf24}
+  #tx .txt{color:#f1f5f9;word-wrap:break-word}
+  .note{margin-top:36px;color:#64748b;font-size:12.5px;line-height:1.5}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Talk to Val</h1>
+  <p class="sub">Valor Plumbing's AI phone assistant.<br>Tap the button, allow your microphone, and talk to her like a customer calling in.</p>
+  <div id="orb" class="orb"></div>
+  <button id="talk">Talk to Val</button>
+  <div id="status"></div>
+  <div id="tx" aria-live="polite"><p class="ln" style="color:#94a3b8">Live transcript: the words show up here once you tap Talk to Val and start talking.</p></div>
+  <p class="note">Demo only. Val is an AI assistant. She takes your details for the office to confirm; nothing is booked and no one is dispatched. Calls may be recorded.</p>
+</div>
+<script type="module">
+  import { RetellClient } from "https://esm.sh/retell-client-js-sdk@3.0.2";
+  const PUBLIC_KEY = "public_key_0b20dcc47a0192a9f52fb";
+  const AGENT_ID = "agent_a4d3aabe4da94617f180a47080";
+  const btn = document.getElementById("talk");
+  const orb = document.getElementById("orb");
+  const statusEl = document.getElementById("status");
+  const txEl = document.getElementById("tx");
+  let txAcc = [];
+  function sameStart(a,b){ return a.role===b.role && (a.content===b.content || b.content.startsWith(a.content) || a.content.startsWith(b.content)); }
+  function mergeTx(win, full){
+    const w = (win||[]).filter(u => u && (u.role === "agent" || u.role === "user") && u.content).map(u => ({role:u.role, content:u.content}));
+    if (!w.length) return;
+    if (full) { txAcc = w; return; }
+    let at = -1;
+    for (let i = Math.max(0, txAcc.length - w.length - 2); i < txAcc.length; i++) { if (sameStart(txAcc[i], w[0])) { at = i; break; } }
+    txAcc = at >= 0 ? txAcc.slice(0, at).concat(w) : txAcc.concat(w);
+  }
+  function renderTx(list, full){
+    if (!Array.isArray(list)) return;
+    mergeTx(list, full);
+    const lines = txAcc;
+    if (!lines.length) return;
+    const atBottom = txEl.scrollHeight - txEl.scrollTop - txEl.clientHeight < 40;
+    txEl.textContent = "";
+    for (const u of lines) {
+      const p = document.createElement("p");
+      p.className = "ln " + (u.role === "agent" ? "val" : "you");
+      const w = document.createElement("span"); w.className = "who"; w.textContent = u.role === "agent" ? "Val:" : "You:";
+      const t = document.createElement("span"); t.className = "txt"; t.textContent = u.content;
+      p.appendChild(w); p.appendChild(t); txEl.appendChild(p);
+    }
+    txEl.classList.add("show");
+    if (atBottom) txEl.scrollTop = txEl.scrollHeight;
+  }
+  let client = null, call = null;
+  function idle(msg){ call=null; btn.disabled=false; btn.textContent="Talk to Val"; btn.classList.remove("end"); orb.classList.remove("live"); statusEl.textContent=msg||""; }
+  btn.addEventListener("click", async () => {
+    if (call) { btn.disabled=true; try { await call.end(); } catch(e){} idle("Call ended."); return; }
+    btn.disabled = true; statusEl.textContent = "Connecting…";
+    txAcc = []; txEl.innerHTML = '<p class="ln" style="color:#94a3b8">Listening… words will show up here.</p>';
+    try {
+      client = client || new RetellClient({ key: PUBLIC_KEY });
+      call = client.createWebCall({
+        agent_id: AGENT_ID,
+        hooks: {
+          onStatus: (s) => {
+            if (s === "live") { btn.disabled=false; btn.textContent="End call"; btn.classList.add("end"); orb.classList.add("live"); statusEl.textContent="You're talking to Val."; }
+            else if (s === "ended") { idle("Call ended. Tap to talk again."); }
+          },
+          onUpdate: (ev) => renderTx(ev && ev.transcript),
+          onTranscript: (list) => renderTx(list, true),
+          onEnd: () => idle("Call ended. Tap to talk again."),
+          onError: (err) => { console.error(err); idle("Couldn't connect. Check microphone access and try again."); }
+        }
+      });
+    } catch (e) { console.error(e); idle("Couldn't connect. Try again."); }
+  });
+</script>
+</body>
+</html>
